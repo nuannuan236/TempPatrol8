@@ -94,45 +94,51 @@ static void test_ds_check(void)
 {
     uint8_t sp[9];
     int16_t t = 0;
-    bool cfg = false;
+    bool cfg = false, mk = false;
+#define CHK(trusted, pv, prev) ds_check_scratchpad(sp, trusted, pv, prev, &t, &cfg, &mk)
 
     make_sp(sp, 0x0191, DS_MARK_TH, DS_MARK_TL, 0x7F);
-    CHECK(ds_check_scratchpad(sp, false, 0, &t, &cfg) == RSN_OK && t == 2506 && !cfg);
+    CHECK(CHK(true, false, 0) == RSN_OK && t == 2506 && !cfg && mk);
 
     memset(sp, 0xFF, 9);
-    CHECK(ds_check_scratchpad(sp, false, 0, &t, &cfg) == RSN_NO_RESPONSE);     /* 探头掉线 */
+    CHECK(CHK(true, false, 0) == RSN_NO_RESPONSE);     /* 探头掉线 */
     memset(sp, 0x00, 9);
-    CHECK(ds_check_scratchpad(sp, false, 0, &t, &cfg) == RSN_NO_RESPONSE);     /* 全 0：CRC 也是 0，必须单独排除 */
+    CHECK(CHK(true, false, 0) == RSN_NO_RESPONSE);     /* 全 0：CRC 也是 0，必须单独排除 */
 
     make_sp(sp, 0x0191, DS_MARK_TH, DS_MARK_TL, 0x7F);
     sp[0] ^= 0x01;
-    CHECK(ds_check_scratchpad(sp, false, 0, &t, &cfg) == RSN_CRC);
+    CHECK(CHK(true, false, 0) == RSN_CRC);
 
-    /* 85 °C：标记丢失（探头复位过）且没有上一次有效值 → 视为上电默认值 */
+    /* 能保存标记的探头：标记丢失 = 复位过，无论读数多少都丢弃（原厂上电 85 °C，有的仿品上电 25 °C） */
     make_sp(sp, 0x0550, 0x4B, 0x46, 0x7F);
-    CHECK(ds_check_scratchpad(sp, false, 0, &t, &cfg) == RSN_POR85 && cfg);
-    CHECK(ds_check_scratchpad(sp, true, 2500, &t, &cfg) == RSN_POR85);         /* 与上次相差 60 °C */
-    CHECK(ds_check_scratchpad(sp, true, 8001, &t, &cfg) == RSN_OK && t == 8500);   /* 相差 4.99 °C：接受 */
-    CHECK(ds_check_scratchpad(sp, true, 8000, &t, &cfg) == RSN_POR85);         /* 相差 5.00 °C：不接受 */
+    CHECK(CHK(true, true, 8450) == RSN_POR85 && cfg && !mk);
+    make_sp(sp, 0x0190, 0x4B, 0x46, 0x7F);
+    CHECK(CHK(true, true, 2500) == RSN_POR85 && cfg);  /* 25.00 °C 也丢弃 */
     /* 85 °C 但标记还在：探头没复位过，是真实读数 */
     make_sp(sp, 0x0550, DS_MARK_TH, DS_MARK_TL, 0x7F);
-    CHECK(ds_check_scratchpad(sp, false, 0, &t, &cfg) == RSN_OK && t == 8500 && !cfg);
+    CHECK(CHK(true, false, 0) == RSN_OK && t == 8500 && !cfg);
 
-    /* 标记丢失但不是 85 °C：数据有效，只需重新配置 */
+    /* 不能保存标记的探头：退回到 85 °C 规则 */
+    make_sp(sp, 0x0550, 0x4B, 0x46, 0x7F);
+    CHECK(CHK(false, false, 0) == RSN_POR85);           /* 没有上一次有效值 */
+    CHECK(CHK(false, true, 2500) == RSN_POR85);         /* 与上次相差 60 °C */
+    CHECK(CHK(false, true, 8001) == RSN_OK && t == 8500);   /* 相差 4.99 °C：接受 */
+    CHECK(CHK(false, true, 8000) == RSN_POR85);         /* 相差 5.00 °C：不接受 */
     make_sp(sp, 0x0191, 0x4B, 0x46, 0x7F);
-    CHECK(ds_check_scratchpad(sp, false, 0, &t, &cfg) == RSN_OK && t == 2506 && cfg);
+    CHECK(CHK(false, false, 0) == RSN_OK && t == 2506 && cfg);   /* 不是 85 °C：接受 */
 
     /* 9 位分辨率：低 3 位无定义，必须清掉；同时要求重新配置为 12 位 */
     make_sp(sp, 0x0197, DS_MARK_TH, DS_MARK_TL, 0x1F);
-    CHECK(ds_check_scratchpad(sp, false, 0, &t, &cfg) == RSN_OK && t == 2500 && cfg);
+    CHECK(CHK(true, false, 0) == RSN_OK && t == 2500 && cfg);
 
     /* 超出 -55~125 °C */
     make_sp(sp, 2001, DS_MARK_TH, DS_MARK_TL, 0x7F);
-    CHECK(ds_check_scratchpad(sp, false, 0, &t, &cfg) == RSN_RANGE);
+    CHECK(CHK(true, false, 0) == RSN_RANGE);
     make_sp(sp, -881, DS_MARK_TH, DS_MARK_TL, 0x7F);
-    CHECK(ds_check_scratchpad(sp, false, 0, &t, &cfg) == RSN_RANGE);
+    CHECK(CHK(true, false, 0) == RSN_RANGE);
     make_sp(sp, -880, DS_MARK_TH, DS_MARK_TL, 0x7F);
-    CHECK(ds_check_scratchpad(sp, false, 0, &t, &cfg) == RSN_OK && t == -5500);
+    CHECK(CHK(true, false, 0) == RSN_OK && t == -5500);
+#undef CHK
 }
 
 static void test_alarm(void)
@@ -519,18 +525,29 @@ static void test_patrol(void)
     run_cycle();
     CHECK((g_app.status[4] & ST_FAULT) && g_app.temp[4] == TEMP_INVALID && g_app.bus_status == BUS_OK);
     CHECK(g_app.status[0] == ST_ENABLED && g_app.temp[0] == ds_raw_to_centi(raw[5]));
-    /* 插回（上电，标记丢失）：下一轮即恢复，同时重新写配置 */
+    /* 插回（上电，标记丢失）：第一轮读数丢弃并重新写配置，第二轮恢复 */
     g_sim[4].present = true;
     sim_power_on(&g_sim[4]);
     run_cycle();
-    CHECK(g_app.status[4] == ST_ENABLED && g_app.temp[4] == ds_raw_to_centi(raw[4]) && g_sim[4].sp[2] == DS_MARK_TH);
+    CHECK(g_app.reason[4] == RSN_POR85 && (g_app.status[4] & ST_FAULT) && g_sim[4].sp[2] == DS_MARK_TH);
+    run_cycle();
+    CHECK(g_app.status[4] == ST_ENABLED && g_app.temp[4] == ds_raw_to_centi(raw[4]) && g_app.reason[4] == RSN_OK);
 
-    /* 转换后探头掉电复位：读到 85 °C 且标记丢失，与上次值差得远 → 丢弃，保留旧值 */
+    /* 转换后探头掉电复位：读到 85 °C 且标记丢失 → 丢弃，保留旧值 */
     g_sim[0].por_on_convert = true;                        /* 工位 4 ← 探头 0 */
     run_cycle();
     CHECK(g_app.reason[3] == RSN_POR85 && g_app.temp[3] == ds_raw_to_centi(raw[0]) && g_app.fail_cnt[3] == 1);
     run_cycle();
     CHECK(g_app.reason[3] == RSN_OK && g_app.fail_cnt[3] == 0);
+
+    /* 上电值为 25 °C 的仿品，同样在转换后掉电复位：25.00 °C 也被丢弃（只看数值的判断挡不住） */
+    g_sim[0].por_raw = 0x0190;
+    g_sim[0].por_on_convert = true;
+    run_cycle();
+    CHECK(g_app.reason[3] == RSN_POR85 && g_app.temp[3] == ds_raw_to_centi(raw[0]));
+    run_cycle();
+    CHECK(g_app.reason[3] == RSN_OK && g_app.temp[3] == ds_raw_to_centi(raw[0]));
+    g_sim[0].por_raw = 0x0550;
 
     /* 真实的 85 °C（标记在）：接受，并超上限报警 */
     g_sim[0].temp_raw = 0x0550;
@@ -570,8 +587,11 @@ static void test_patrol(void)
     run_cycle();
     CHECK(g_app.bus_status == BUS_NO_PRESENCE && g_app.reason[2] == RSN_NO_PRESENCE);
     for (int i = 0; i < 8; i++) { g_sim[i].present = true; sim_power_on(&g_sim[i]); }
+    run_cycle();                                           /* 全部重新上电：第一轮读数丢弃 */
+    CHECK(g_app.bus_status == BUS_OK && g_app.reason[2] == RSN_POR85);
     run_cycle();
-    CHECK(g_app.bus_status == BUS_OK && g_app.reason[2] == RSN_OK);
+    CHECK(g_app.reason[2] == RSN_OK);
+    for (int ch = 0; ch < CH_NUM; ch++) CHECK(g_app.status[ch] == ST_ENABLED);
 
     /* 未使能的工位：读取失败也不报故障 */
     g_params.enable_mask = 0xFE;
@@ -580,6 +600,28 @@ static void test_patrol(void)
     CHECK(g_app.status[0] == 0 && g_app.reason[0] == RSN_NO_RESPONSE);
     g_params.enable_mask = 0xFF;
     g_sim[5].present = true;
+
+    /* 不能保存 TH/TL 的仿品（工位 3 ← 探头 7）：重新上电后前两轮丢弃，第三轮起按 85 °C 规则接受，不会误报故障 */
+    g_sim[7].ignore_th_tl = true;
+    g_sim[7].ee_th = 0x4B; g_sim[7].ee_tl = 0x46;
+    sim_power_on(&g_sim[7]);
+    run_cycle();
+    CHECK(g_app.reason[2] == RSN_POR85);
+    run_cycle();
+    CHECK(g_app.reason[2] == RSN_POR85 && !(g_app.status[2] & ST_FAULT));
+    run_cycle();
+    CHECK(g_app.reason[2] == RSN_OK && g_app.temp[2] == ds_raw_to_centi(raw[7]) && g_app.status[2] == ST_ENABLED);
+    for (int k = 0; k < 3; k++) run_cycle();
+    CHECK(g_app.reason[2] == RSN_OK && g_app.fail_cnt[2] == 0);
+    g_sim[7].temp_raw = 0x0550;                            /* 这种探头读到 85 °C：与上次差得远 → 仍按上电值丢弃 */
+    run_cycle();
+    CHECK(g_app.reason[2] == RSN_POR85);
+    g_sim[7].temp_raw = raw[7];
+    g_sim[7].ignore_th_tl = false;
+    run_cycle();
+    CHECK(g_app.reason[2] == RSN_OK);
+    run_cycle();                                           /* 又能保存标记了：恢复严格判断 */
+    CHECK(g_app.reason[2] == RSN_OK && g_sim[7].sp[2] == DS_MARK_TH);
 
     /* 解绑工位 8：显示未绑定，不报警 */
     memset(g_bind.rom[7], 0, 8);

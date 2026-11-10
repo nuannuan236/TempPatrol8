@@ -10,7 +10,10 @@
  * - 12 位转换时间最大 750 ms；外部供电时 Convert T 之后的读时隙在转换中返回 0，完成后返回 1。
  *
  * 上电复位检测：本程序把 TH/TL 写成标记 0x5A/0xA5（只写暂存器，不存 EEPROM）。
- * 探头掉电复位后暂存器从 EEPROM 重新载入，标记丢失，据此识别"这个 85 °C 是上电默认值"。
+ * 探头掉电复位后暂存器从 EEPROM 重新载入，标记丢失，据此识别"这次读数可能是上电值"
+ * （原厂上电值为 85 °C；公开资料记录有的仿品上电值为 25 °C，所以不能只看数值）。
+ * 部分仿品可能不保存写入的 TH/TL：连续两次写配置后仍读不到标记的探头，
+ * 退回到"85.00 °C 且与上次有效值相差 ≥ 5 °C 才丢弃"的判断（见 patrol.c）。
  */
 #ifndef DS18B20_H
 #define DS18B20_H
@@ -35,15 +38,17 @@ int16_t ds_raw_to_centi(int16_t raw);
 
 /**
  * 校验暂存器内容（纯逻辑）。
- * @param sp          读到的 9 字节
- * @param prev_valid  该探头是否有上一次有效温度
- * @param prev_centi  上一次有效温度，0.01 °C
- * @param centi       输出：温度，0.01 °C（仅返回 RSN_OK 时有效）
- * @param need_config 输出：标记丢失或不是 12 位，需要重新写配置
+ * @param sp             读到的 9 字节
+ * @param marker_trusted 该探头能保存 TH/TL 标记：标记丢失即视为复位过，本次读数一律丢弃
+ * @param prev_valid     该探头是否有上一次有效温度（仅 marker_trusted 为 false 时使用）
+ * @param prev_centi     上一次有效温度，0.01 °C
+ * @param centi          输出：温度，0.01 °C（仅返回 RSN_OK 时有效）
+ * @param need_config    输出：标记丢失或不是 12 位，需要重新写配置
+ * @param marker_out     输出：读到了标记（CRC 正确时才有意义）
  * @return RSN_* 原因码（见 app.h），RSN_OK 表示有效
  */
-uint8_t ds_check_scratchpad(const uint8_t sp[9], bool prev_valid, int16_t prev_centi,
-                            int16_t *centi, bool *need_config);
+uint8_t ds_check_scratchpad(const uint8_t sp[9], bool marker_trusted, bool prev_valid, int16_t prev_centi,
+                            int16_t *centi, bool *need_config, bool *marker_out);
 
 /** 复位 + Skip ROM + Convert T：所有探头同时开始转换 */
 ow_status_t ds_convert_all(void);

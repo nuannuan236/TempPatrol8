@@ -33,6 +33,13 @@ static int8_t   s_ch_idx[CH_NUM];       /* 工位 → 列表下标，-1 = 未绑
 static int8_t   s_scan_idx[SCAN_MAX];   /* 扫描列表 → 列表下标，-1 = 空位 */
 static uint8_t  s_res_reason[LIST_MAX];
 static int16_t  s_res_temp[LIST_MAX];
+
+/* 每个探头的 TH/TL 标记状态，与 s_list 一一对应，重建列表时按 ROM 码继承 */
+typedef struct {
+    uint8_t cfg_tries;      /* 自上次读到标记以来写配置的次数 */
+    bool    no_marker;      /* 写了 MARKER_TRY_MAX 次仍读不到标记：该探头不能保存标记 */
+} marker_state_t;
+static marker_state_t s_mk[LIST_MAX];
 static uint16_t s_bus;                  /* 本周期观察到的最差总线状态 */
 
 static uint8_t bus_reason(ow_status_t st)
@@ -58,6 +65,12 @@ static int list_add(const uint8_t rom[8])
 
 static void build_list(void)
 {
+    uint8_t old_rom[LIST_MAX][8];
+    marker_state_t old_mk[LIST_MAX];
+    uint8_t old_n = s_list_n;
+    memcpy(old_rom, s_list, sizeof(old_rom));
+    memcpy(old_mk, s_mk, sizeof(old_mk));
+
     s_list_n = 0;
     s_list_i = 0;
     for (int ch = 0; ch < CH_NUM; ch++) {
@@ -67,6 +80,12 @@ static void build_list(void)
     if (n > SCAN_MAX) n = SCAN_MAX;
     for (int i = 0; i < SCAN_MAX; i++) {
         s_scan_idx[i] = (i < n) ? (int8_t)list_add(g_app.scan_rom[i]) : -1;
+    }
+    for (int i = 0; i < s_list_n; i++) {        /* 继承上一轮的标记状态；新出现的探头从头开始 */
+        memset(&s_mk[i], 0, sizeof(s_mk[i]));
+        for (int j = 0; j < old_n; j++) {
+            if (memcmp(old_rom[j], s_list[i], 8) == 0) { s_mk[i] = old_mk[j]; break; }
+        }
     }
 }
 
@@ -94,11 +113,21 @@ static void read_one(int i)
     }
     int16_t prev = 0, t = 0;
     bool prev_ok = prev_temp(i, &prev);
-    bool need_cfg = false;
-    uint8_t r = ds_check_scratchpad(sp, prev_ok, prev, &t, &need_cfg);
+    bool need_cfg = false, marker = false;
+    marker_state_t *mk = &s_mk[i];
+    if (mk->cfg_tries >= MARKER_TRY_MAX) mk->no_marker = true;   /* 已写过 2 次仍没有标记 */
+    uint8_t r = ds_check_scratchpad(sp, !mk->no_marker, prev_ok, prev, &t, &need_cfg, &marker);
     s_res_reason[i] = r;
     if (r == RSN_OK) s_res_temp[i] = t;
-    if (need_cfg) ds_configure(s_list[i]);      /* 探头复位过或不是 12 位：重新写配置与标记，下个周期生效 */
+    if (r == RSN_NO_RESPONSE || r == RSN_CRC) return;          /* 数据不可信，不更新标记状态 */
+    if (marker) {
+        mk->cfg_tries = 0;
+        mk->no_marker = false;
+    }
+    if (need_cfg) {                             /* 探头复位过或不是 12 位：重新写配置与标记，下个周期生效 */
+        ds_configure(s_list[i]);
+        if (!marker && mk->cfg_tries < 0xFF) mk->cfg_tries++;
+    }
 }
 
 static void apply_channel(int ch)
@@ -190,6 +219,8 @@ void patrol_init(void)
     s_state = P_IDLE;
     s_started = false;
     s_scan_req = true;                          /* 上电先扫描一次 */
+    s_list_n = 0;
+    memset(s_mk, 0, sizeof(s_mk));
     ow_hw_init();
 }
 

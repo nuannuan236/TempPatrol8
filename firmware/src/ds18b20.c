@@ -14,8 +14,8 @@ int16_t ds_raw_to_centi(int16_t raw)
     return (int16_t)v;
 }
 
-uint8_t ds_check_scratchpad(const uint8_t sp[9], bool prev_valid, int16_t prev_centi,
-                            int16_t *centi, bool *need_config)
+uint8_t ds_check_scratchpad(const uint8_t sp[9], bool marker_trusted, bool prev_valid, int16_t prev_centi,
+                            int16_t *centi, bool *need_config, bool *marker_out)
 {
     bool all_ff = true, all_00 = true;
     for (int i = 0; i < 9; i++) {
@@ -23,12 +23,14 @@ uint8_t ds_check_scratchpad(const uint8_t sp[9], bool prev_valid, int16_t prev_c
         if (sp[i] != 0x00u) all_00 = false;
     }
     *need_config = false;
+    *marker_out = false;
     /* 全 FF：Match ROM 后没有器件应答（探头掉线）；全 00：有器件一直拉低（CRC 也会"通过"，必须单独排除） */
     if (all_ff || all_00) return RSN_NO_RESPONSE;
     if (ow_crc8(sp, 8) != sp[8]) return RSN_CRC;
 
     uint8_t cfg = sp[4];
     bool marker = (sp[2] == DS_MARK_TH && sp[3] == DS_MARK_TL);
+    *marker_out = marker;
     *need_config = !marker || (cfg & 0x60u) != 0x60u;
 
     int16_t raw = (int16_t)((uint16_t)sp[1] << 8 | sp[0]);
@@ -41,11 +43,18 @@ uint8_t ds_check_scratchpad(const uint8_t sp[9], bool prev_valid, int16_t prev_c
     if (raw < DS_RAW_MIN || raw > DS_RAW_MAX) return RSN_RANGE;
 
     int16_t t = ds_raw_to_centi(raw);
-    if (raw == DS_RAW_POR && !marker) {
-        /* 标记丢失说明探头复位过，85.00 °C 很可能是上电默认值；只有与上一次有效值接近时才接受 */
-        int32_t d = (int32_t)t - prev_centi;
-        if (d < 0) d = -d;
-        if (!prev_valid || d >= POR_JUMP_LIMIT) return RSN_POR85;
+    if (!marker) {
+        if (marker_trusted) {
+            /* 这个探头能保存标记，标记丢失 = 自上次配置以来复位过。读数可能是上电值
+             * （原厂为 85 °C，有的仿品为 25 °C），无论数值是多少都丢弃 */
+            return RSN_POR85;
+        }
+        if (raw == DS_RAW_POR) {
+            /* 不能保存标记的探头（部分仿品）：退回到"85.00 °C 且与上次有效值相差 ≥ 5 °C 才丢弃" */
+            int32_t d = (int32_t)t - prev_centi;
+            if (d < 0) d = -d;
+            if (!prev_valid || d >= POR_JUMP_LIMIT) return RSN_POR85;
+        }
     }
     *centi = t;
     return RSN_OK;

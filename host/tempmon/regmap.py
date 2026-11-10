@@ -68,7 +68,7 @@ REASON_TEXT = {
     RSN_NO_PRESENCE: "总线无应答",
     RSN_NO_RESPONSE: "探头无应答",
     RSN_CRC: "CRC 错误",
-    RSN_POR85: "疑似上电默认值 85 °C",
+    RSN_POR85: "探头复位过，本次读数丢弃",
     RSN_RANGE: "数据超出 -55~125 °C",
 }
 

@@ -22,6 +22,8 @@ typedef struct {
     int16_t  temp_raw;              /* Convert T 时写入温度寄存器的值（1/16 °C） */
     bool     corrupt;               /* 读暂存器时翻转第 0 字节最低位 */
     bool     por_on_convert;        /* 转换命令后立即掉电复位（暂存器回到上电值） */
+    int16_t  por_raw;               /* 上电时温度寄存器的值：原厂 0x0550（85 °C），有的仿品 0x0190（25 °C） */
+    bool     ignore_th_tl;          /* 写暂存器时不保存 TH/TL（模拟不能保存标记的仿品） */
     uint32_t conv_ms;               /* 转换耗时 */
     uint64_t conv_start_us;
     int      conv_count;

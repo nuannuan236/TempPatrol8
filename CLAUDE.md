@@ -28,9 +28,9 @@ TMP117 版五个阶段已全部完成并提交，已打标签 **`v1-tmp117`**（
 |---|---|
 | 原理图 | 已完成，用户已确认（commit 6840966）。改版脚本 `tools/eda/js/rev2/01~04`；ERC 0 错误 1 警告（H1/H2 的 ATTRMATCHCODE） |
 | PCB | 已完成，用户已确认（commit 25f18d9）。37/37 网络布通，DRC 0 错误；Gerber 已重新导出，**未下单** |
-| 固件 | 已完成，用户已确认（commit 8432cfa）。`pio run` 0 警告（Flash 10.6 KB）；主机单元测试 189 项通过（含模拟 1-Wire 总线上的搜索与巡检） |
+| 固件 | 已完成，用户已确认（commit 8432cfa），文档阶段后修补了复位检测。`pio run` 0 警告（Flash 10.9 KB）；主机单元测试 210 项通过 |
 | 上位机 | 已完成，用户已确认（commit 72381dd）。pytest 101 项通过 |
-| 文档 | **已完成（2026-11-11），等用户确认**。docs/01~05 改写，新增 `docs/06_精度限制与升级方案.md`；根目录与 hardware README 更新 |
+| 文档 | 已完成（commit ecefb2d）。docs/01~05 改写，新增 `docs/06_精度限制与升级方案.md`；根目录与 hardware README 更新 |
 
 PCB 改版要点：J3~J10（3P）放在原 5P 中心，rot 0（1 脚在左）；整板删线重布；电源加宽后用 DRC 结果把冲突段改回 10 mil（`py/drc_conflict_ids.py` + `rev2/08`）；丝印标题改 V2.0，底边加端子定义。XH 3P 封装孔 0.9 mm 已对照 JST XH 手册（φ0.9 +0.1/0）。注意：PCB DRC 结果里铺铜类错误在铺铜重建前是假错误，先 `pcb_pour_rebuild.js` 再判断。
 
@@ -46,9 +46,11 @@ DS18B20 手册核实结果（ADI 官方 DS18B20.pdf）：VDD 3.0~5.5 V（外部�
 
 上位机改版要点：`regmap.py` 加新寄存器、ROM 工具、绑定表；`slave_model.py` 改为按探头（`ProbeSim`，带 ROM）模拟、按绑定巡检，规则同 patrol.c；`simulator.py` 新参数 `--unbound --extra N --plug-demo --short`；绑定页在 `binding_page.py`（扫描、手捂高亮 ≥ 2 °C、绑定/换工位/解绑、逐个插入向导）；精度工具默认允差改 0.5 °C。`ffi_shim.c` 加了 `shim_restore`、`shim_clear_events`。
 
-文档阶段查到的资料（写文档时引用过）：Chris Petrich《counterfeit_DS18B20》（GitHub，CC BY）——eBay/AliExpress 探头全为仿品；部分家族 0 °C 偏差 −3.5~−1.8 °C；原厂 ROM 规律 28-xx-xx-xx-xx-00-00-xx；**Family D 上电值为 25 °C 而非 85 °C**（固件的 85 °C 判断挡不住这种情况，已在 docs/06 2.2 写为已知局限）。Maxim AN148：分支 < 3 m 为线性拓扑，不推荐星形；电阻上拉网络总线长约 200 m。DS18B20 手册：CIN/OUT 25 pF、灌电流 4 mA@0.4 V、VIH 2.2 V、漂移 ±0.2 °C、tERR 为 3σ 值。JST XH 手册：3 针及以上孔径 φ0.9 +0.1/0，额定 −25~85 °C。
+文档阶段查到的资料（写文档时引用过）：Chris Petrich《counterfeit_DS18B20》（GitHub，CC BY）——eBay/AliExpress 探头全为仿品；部分家族 0 °C 偏差 −3.5~−1.8 °C；原厂 ROM 规律 28-xx-xx-xx-xx-00-00-xx；**Family D 上电值为 25 °C 而非 85 °C**（已修复：标记丢失一律丢弃，见下）。Maxim AN148：分支 < 3 m 为线性拓扑，不推荐星形；电阻上拉网络总线长约 200 m。DS18B20 手册：CIN/OUT 25 pF、灌电流 4 mA@0.4 V、VIH 2.2 V、漂移 ±0.2 °C、tERR 为 3σ 值。JST XH 手册：3 针及以上孔径 φ0.9 +0.1/0，额定 −25~85 °C。
 
-**下一步：用户确认文档后，DS18B20 改版全部完成。可选后续：固件改为"TH/TL 标记丢失时一律丢弃本次读数"（需处理不支持写 TH/TL 的仿品），以覆盖上电值为 25 °C 的仿品。**
+文档阶段之后的固件修补（用户批准）：TH/TL 标记丢失时本次读数一律丢弃（RSN_POR85，文字改为"探头复位过，本次读数丢弃"）；`patrol.c` 按 ROM 记录每个探头"写配置后仍无标记"的次数（`s_mk`，`MARKER_TRY_MAX` = 2），达到后判定不能保存标记，退回 85 °C 规则。固件单元测试 210 项。
+
+**DS18B20 改版五个阶段与修补均已提交。剩余工作只有实物验证（未打板、未购件）。**
 
 ---
 

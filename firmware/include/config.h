@@ -39,7 +39,8 @@
 #define SCAN_MAX            10          /* 扫描结果最多列出的探头数（8 个 + 2 个备用） */
 #define CONV_TIMEOUT_MS     800u        /* Convert T 后等待上限（手册 12 位 tCONV 最大 750 ms） */
 #define CONV_POLL_MS        10u         /* 转换期间每 10 ms 用读时隙查询一次是否完成 */
-#define POR_JUMP_LIMIT      500         /* 85.00 °C 与上次有效值相差 < 5.00 °C 才可直接接受 */
+#define POR_JUMP_LIMIT      500         /* 不能保存标记的探头：85.00 °C 与上次有效值相差 < 5.00 °C 才可接受 */
+#define MARKER_TRY_MAX      2           /* 连续写这么多次配置后仍读不到 TH/TL 标记，判定该探头不能保存标记 */
 /* PB6/PB7（I2C1）引到 J11 扩展口，留给可选的 SHT40/OLED，本固件不使用 */
 
 /* ---------------- GPIO ---------------- */

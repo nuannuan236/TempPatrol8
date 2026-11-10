@@ -23,7 +23,7 @@
 #define RSN_NO_PRESENCE 3       /* 复位后无存在脉冲 */
 #define RSN_NO_RESPONSE 4       /* 探头无应答（暂存器全 FF 或全 00） */
 #define RSN_CRC         5       /* 暂存器 CRC8 错误 */
-#define RSN_POR85       6       /* 疑似上电默认值 85 °C，已丢弃 */
+#define RSN_POR85       6       /* 探头自上次配置后复位过（TH/TL 标记丢失），读数可能是上电值，已丢弃 */
 #define RSN_RANGE       7       /* 数据超出 -55~125 °C */
 
 /* 总线状态（输入寄存器 20） */

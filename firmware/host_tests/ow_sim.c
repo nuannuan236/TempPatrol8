@@ -33,7 +33,8 @@ static void sp_crc(simdev_t *d) { d->sp[8] = ow_crc8(d->sp, 8); }
 
 void sim_power_on(simdev_t *d)
 {
-    const uint8_t init[8] = {0x50, 0x05, d->ee_th, d->ee_tl, d->ee_cfg, 0xFF, 0x0C, 0x10};
+    const uint8_t init[8] = {(uint8_t)d->por_raw, (uint8_t)((uint16_t)d->por_raw >> 8),
+                             d->ee_th, d->ee_tl, d->ee_cfg, 0xFF, 0x0C, 0x10};
     memcpy(d->sp, init, 8);
     sp_crc(d);
     d->st = S_IDLE;
@@ -48,6 +49,7 @@ simdev_t *sim_add(uint32_t seed, int16_t temp_raw)
     d->ee_th = 0x4B; d->ee_tl = 0x46; d->ee_cfg = 0x7F;   /* 常见出厂值 */
     d->temp_raw = temp_raw;
     d->conv_ms = 600;
+    d->por_raw = 0x0550;
     sim_power_on(d);
     return d;
 }
@@ -107,8 +109,9 @@ static void dev_write(simdev_t *d, int bit)
         return;
     case S_WRSP: {
         uint8_t *b = &d->sp[2 + d->idx / 8];
+        if (d->ignore_th_tl && d->idx < 16) b = &d->acc;        /* TH/TL 写入被丢弃 */
         if (bit) *b |= (uint8_t)(1u << (d->idx % 8)); else *b &= (uint8_t)~(1u << (d->idx % 8));
-        if (++d->idx == 24) { sp_crc(d); d->st = S_IDLE; }
+        if (++d->idx == 24) { sp_crc(d); d->st = S_IDLE; d->acc = 0; }
         return;
     }
     default:
