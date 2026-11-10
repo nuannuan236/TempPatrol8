@@ -1,1 +1,10 @@
-{"success":true,"result":{"state":"done","elapsed":2,"n":0,"result":[]},"windowId":"1aaf760c-f967-4a13-b055-159c5a0e9e83"}
+{
+ "success": true,
+ "result": {
+  "state": "done",
+  "elapsed": 2,
+  "n": 0,
+  "result": []
+ },
+ "windowId": "00f05d98-68f8-4d9b-ba1b-510bfd28e659"
+}
