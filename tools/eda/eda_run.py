@@ -17,6 +17,7 @@ import io
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -39,8 +40,11 @@ def run(code: str, timeout: float = 60) -> dict:
     port = find_port()
     req = urllib.request.Request(f"http://127.0.0.1:{port}/execute", data=json.dumps({"code": code}).encode("utf-8"),
                                  headers={"Content-Type": "application/json; charset=utf-8"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:   # JS 出错时桥接返回 500，正文里有错误信息
+        sys.exit(f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')}")
 
 
 def save_files(files: list[dict], out: str) -> None:

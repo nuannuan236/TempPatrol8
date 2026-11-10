@@ -22,7 +22,22 @@ TMP117 版五个阶段已全部完成并提交，已打标签 **`v1-tmp117`**（
 | 上位机 | `host/`（PySide6 + pymodbus 3.16） | pytest 75 项通过 |
 | 文档 | `docs/01~05`，以及根目录、各子目录的 README | 完成 |
 
-**下一步：按下文"待办：改用 DS18B20"整体改版。**
+**DS18B20 改版进度（v2）**：
+
+| 阶段 | 状态 |
+|---|---|
+| 原理图 | **已完成（2026-11-10），等用户确认**。改版脚本 `tools/eda/js/rev2/01~04`；ERC 0 错误 1 警告（H1/H2 的 ATTRMATCHCODE）；导出已更新到 `hardware/` |
+| PCB / 固件 / 上位机 / 文档 | 未开始 |
+
+原理图改版要点（已做）：
+- J3~J10 换成 XH 3P（JST B3B-XH-A(LF)(SN)，**C144394**），放置 rot 90（引脚朝右、1 脚在上）；1=+3V3，2=OW_DQ，3=GND。
+- R6 改作 DQ 上拉（OW_DQ ↔ +3V3），R7 已删；R4/R5 + J11 保留给 I2C1。
+- 电源与主控页：H1.15/16（PB10/PB11）改为 NC；H2.20（PB12）接 OW_DQ。
+- H1/H2 只改采购属性为 HCTL PM254-1-20-Z-8.5（**C2897383**，LCSC 2026-11-10 库存 2770），仍用原封装 HDR-TH_20P-P2.54-V-F。该料号在库里的官方封装是 `HDR-TH_20P-P2.54-V-F-2`，PCB 阶段核对两者孔径/焊盘是否一致。
+
+DS18B20 手册核实结果（ADI 官方 DS18B20.pdf）：VDD 3.0~5.5 V（外部供电）；误差 ±0.5 °C（−10~+85 °C）、±1 °C（−30~+100 °C）、±2 °C（−55~+125 °C）；tCONV 93.75/187.5/375/750 ms（9~12 位）；上电温度寄存器 = +85 °C（0550h）；外部供电时 Convert T 后读时隙返回 0 = 转换中、1 = 完成；暂存器 9 字节，第 9 字节为 CRC，多项式 X⁸+X⁵+X⁴+1；时序 tRSTL ≥ 480 µs、tPDHIGH 15~60 µs、tPDLOW 60~240 µs、tSLOT 60~120 µs、tREC ≥ 1 µs、tLOW0 60~120 µs、tLOW1 1~15 µs、tRDV 15 µs；IDD 1~1.5 mA（转换中），待机 750~1000 nA。
+
+**下一步：用户确认原理图后，做 PCB 改版。**
 
 ---
 
@@ -72,7 +87,7 @@ TMP117 版五个阶段已全部完成并提交，已打标签 **`v1-tmp117`**（
 
 ### 其他待办
 
-- **BOM 缺料**：嘉立创 BOM 配单中 H1/H2 的 1x20 排母（C50984）显示"无法匹配 / 暂无交付方式"。要换成有货的 1x20 2.54 mm 直插排母（同封装），可以用 `sch_PrimitiveComponent.modify` 只改 supplierId 等属性，或者重新放置一个器件。
+- ~~BOM 缺料：H1/H2 排母 C50984~~ 已在原理图改版中换成 C2897383（见上文）。
 - `docs/05_采购清单.md`（另一个会话写的，commit 5b40e5c）要同步改：去掉 TMP117，加 DS18B20 防水探头和 XH 3P 端子线，并写上挑选建议。
 - 改版涉及的文件：原理图"温度传感器"页、PCB 下半部分；固件 `patrol.c`、`tmp117.*`（换成 `onewire.*` / `ds18b20.*` / 绑定模块）、`board.c`（I2C2 删除，加 1-Wire 引脚和微秒延时）、`regmap.*`、`params.*`（加 ROM 绑定表，记录版本号要加 1）；上位机 `regmap.py`、`slave_model.py`、`gui.py`（绑定页）、测试；`docs/01~05`、README。
 - `host/tests/test_regmap.py` 会自动比对固件的 `regmap.h` / `config.h`，改寄存器时两边要一起改。`test_firmware_equivalence.py` 会把固件协议层编译成 DLL，与模拟器逐帧比对，模拟器规则必须和固件保持一致。
@@ -99,6 +114,7 @@ TMP117 版五个阶段已全部完成并提交，已打标签 **`v1-tmp117`**（
 2. **EDA 窗口必须可见**（不能最小化，也不能被完全遮挡）。窗口隐藏时，`document.visibilityState === 'hidden'`，放置器件、PCB DRC、铺铜填充、截图会卡住或返回 undefined。先跑 `tools/eda/js/status.js` 检查。
 3. 本地模式下 `dmt_Project.createProject` 总是失败，工程要让用户手动新建。
 4. `lib_Device.getByLcscIds` 在 4.x 返回空。用 `lib_Device.searchByProperties({supplierId: 'Cxxxx'})`，找不到再 `search(cid, 系统库uuid)` 按 supplierId 过滤（已封装在 `sch_lib.js` 的 `dev()`）。
+4a. `lib_Device.search` 用某些 C 编号做关键字会抛 `reading 'lists'`，改用型号关键字（如 `B3B-XH-A`）搜，再按 supplierId 过滤。JS 出错时桥接返回 HTTP 500，`eda_run.py` 已改为打印错误正文。
 5. 系统库元件的 `lib_Symbol.getDocumentSource` 返回空，看不到符号源码。要确认极性等细节，就导出 PNG 后裁剪查看（`tools/eda/py/crop_sch_png.py`）。
 
 **原理图**
