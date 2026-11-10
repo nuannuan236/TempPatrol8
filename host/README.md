@@ -64,7 +64,7 @@ python -m tempmon.gui --serial COM5 --baud 9600 --addr 1
 
 ```powershell
 cd host
-python -m pytest -q          # 72 项
+python -m pytest -q          # 75 项
 ```
 
 | 文件 | 内容 |
@@ -74,6 +74,15 @@ python -m pytest -q          # 72 项
 | `tests/test_slave_model.py` | 模拟器协议：03/04/06/16、各异常码、整体校验后原子生效、广播、丢弃坏帧、故障判定、报警回差 |
 | `tests/test_integration.py` | 模拟器 + pymodbus 通信层端到端：读快照、写读参数、异常码上报、消音与恢复默认、CSV 导出 |
 | `tests/test_firmware_equivalence.py` | 固件 C 代码与模拟器逐帧比对（需要 `pip install ziglang`，未安装时自动跳过） |
+| `tests/test_accuracy.py` | 精度统计工具：读 CSV、选时间段、误差与合格判定 |
+
+## 精度验证数据处理
+
+把上位机导出的 CSV 交给 `tempmon.accuracy`，统计每路的平均值、标准差、对参考温度的误差和合格判定。具体用法见 `docs/03_实物测试步骤.md` 第 10 步：
+
+```powershell
+python -m tempmon.accuracy ice.csv --ref 0 --ref-unc 0.02 --last 120
+```
 
 ## 代码结构
 
