@@ -15,3 +15,18 @@ uint16_t mb_crc16(const uint8_t *data, size_t len)
     }
     return crc;
 }
+
+uint8_t ow_crc8(const uint8_t *data, size_t len)
+{
+    uint8_t crc = 0;
+    for (size_t i = 0; i < len; i++) {
+        uint8_t b = data[i];
+        for (int k = 0; k < 8; k++) {
+            uint8_t mix = (uint8_t)((crc ^ b) & 1u);
+            crc >>= 1;
+            if (mix) crc ^= 0x8Cu;
+            b >>= 1;
+        }
+    }
+    return crc;
+}

@@ -19,6 +19,7 @@ app_state_t g_app;
 EXPORT void shim_reset(void)
 {
     params_set_defaults(&g_params);
+    memset(&g_bind, 0, sizeof(g_bind));
     memset(&g_app, 0, sizeof(g_app));
     g_regmap_events = 0;
 }
@@ -31,12 +32,22 @@ EXPORT void shim_set_channel(int ch, int16_t temp, uint16_t status)
 
 EXPORT void shim_set_scan(uint16_t n) { g_app.scan_count = n; }
 
+/* DS18B20 版新增的运行状态 */
+EXPORT void shim_set_bus(uint16_t s) { g_app.bus_status = s; }
+EXPORT void shim_set_reason(int ch, uint8_t r) { g_app.reason[ch] = r; }
+EXPORT void shim_set_scan_result(uint16_t seq, uint16_t info) { g_app.scan_seq = seq; g_app.scan_info = info; }
+EXPORT void shim_set_scan_entry(int i, const uint8_t *rom, int16_t temp)
+{
+    memcpy(g_app.scan_rom[i], rom, 8);
+    g_app.scan_temp[i] = temp;
+}
+
 EXPORT size_t shim_process(const uint8_t *req, size_t len, uint8_t addr, uint8_t *resp)
 {
     return mb_slave_process(req, len, addr, resp);
 }
 
-/* 读出全部保持寄存器 0~28，用于比对参数状态 */
+/* 读出全部保持寄存器（0~60，含绑定表），用于比对参数状态 */
 EXPORT void shim_holding(uint16_t *out)
 {
     regmap_read_holding(0, HR_COUNT, out);

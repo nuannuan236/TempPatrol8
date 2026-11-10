@@ -3,29 +3,34 @@
  * @brief 参数默认值、合法性检查与 Flash 存储
  *
  * Flash 记录格式（写在 PARAM_FLASH_ADDR 页首，半字对齐）：
- *   magic(4) | version(2) | size(2) | params_t | crc16(2)
- * 读取时 magic、version、size、CRC 任一不符即视为无效，载入默认值。
+ *   magic(4) | version(2) | size(2) | params_t | bind_t | crc16(2)
+ * 读取时 magic、version、size、CRC 任一不符即视为无效，载入默认值、绑定表清空。
+ * 版本 2 = DS18B20 版（增加绑定表）；TMP117 版（版本 1）的记录会被视为无效。
  */
 #include <string.h>
 #include "params.h"
 #include "mb_crc.h"
+
+#define DS18B20_FAMILY  0x28    /* 与 ds18b20.h 的 DS_FAMILY_CODE 相同；这里不引用驱动头文件，协议层保持独立 */
 
 #ifndef UNIT_TEST
 #include "stm32f1xx_hal.h"
 #endif
 
 #define PARAM_MAGIC     0x31385054u   /* "TP81" */
-#define PARAM_VERSION   1u
+#define PARAM_VERSION   2u
 
 typedef struct {
     uint32_t magic;
     uint16_t version;
     uint16_t size;
     params_t p;
+    bind_t   b;
     uint16_t crc;
 } param_record_t;
 
 params_t g_params;
+bind_t   g_bind;
 
 void params_set_defaults(params_t *p)
 {
@@ -60,6 +65,30 @@ bool params_valid(const params_t *p)
     return true;
 }
 
+bool bind_rom_empty(const uint8_t rom[8])
+{
+    for (int i = 0; i < 8; i++) if (rom[i]) return false;
+    return true;
+}
+
+bool bind_rom_valid(const uint8_t rom[8])
+{
+    if (bind_rom_empty(rom)) return true;
+    return rom[0] == DS18B20_FAMILY && ow_crc8(rom, 7) == rom[7];
+}
+
+bool bind_valid(const bind_t *b)
+{
+    for (int i = 0; i < CH_NUM; i++) {
+        if (!bind_rom_valid(b->rom[i])) return false;
+        if (bind_rom_empty(b->rom[i])) continue;
+        for (int j = 0; j < i; j++) {
+            if (memcmp(b->rom[i], b->rom[j], 8) == 0) return false;   /* 同一探头不能绑两个工位 */
+        }
+    }
+    return true;
+}
+
 #ifndef UNIT_TEST
 
 static uint16_t record_crc(const param_record_t *r)
@@ -72,11 +101,14 @@ bool params_load(void)
     param_record_t r;
     memcpy(&r, (const void *)PARAM_FLASH_ADDR, sizeof(r));
     if (r.magic == PARAM_MAGIC && r.version == PARAM_VERSION &&
-        r.size == sizeof(params_t) && r.crc == record_crc(&r) && params_valid(&r.p)) {
+        r.size == sizeof(params_t) + sizeof(bind_t) && r.crc == record_crc(&r) &&
+        params_valid(&r.p) && bind_valid(&r.b)) {
         g_params = r.p;
+        g_bind = r.b;
         return true;
     }
     params_set_defaults(&g_params);
+    memset(&g_bind, 0, sizeof(g_bind));
     return false;
 }
 
@@ -86,8 +118,9 @@ bool params_save(void)
     memset(&r, 0xFF, sizeof(r));
     r.magic   = PARAM_MAGIC;
     r.version = PARAM_VERSION;
-    r.size    = sizeof(params_t);
+    r.size    = sizeof(params_t) + sizeof(bind_t);
     r.p       = g_params;
+    r.b       = g_bind;
     r.crc     = record_crc(&r);
 
     FLASH_EraseInitTypeDef erase = {

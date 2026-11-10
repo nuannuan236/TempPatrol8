@@ -27,8 +27,9 @@ TMP117 版五个阶段已全部完成并提交，已打标签 **`v1-tmp117`**（
 | 阶段 | 状态 |
 |---|---|
 | 原理图 | 已完成，用户已确认（commit 6840966）。改版脚本 `tools/eda/js/rev2/01~04`；ERC 0 错误 1 警告（H1/H2 的 ATTRMATCHCODE） |
-| PCB | **已完成（2026-11-10），等用户确认**。脚本 `rev2/05~08`；37/37 网络布通，DRC 0 错误；Gerber 已重新导出，**未下单** |
-| 固件 / 上位机 / 文档 | 未开始 |
+| PCB | 已完成，用户已确认（commit 25f18d9）。37/37 网络布通，DRC 0 错误；Gerber 已重新导出，**未下单** |
+| 固件 | **已完成（2026-11-10），等用户确认**。寄存器表已经用户确认（见 `firmware/README.md`）。`pio run` 0 警告（Flash 10.6 KB）；主机单元测试 189 项通过（含模拟 1-Wire 总线上的搜索与巡检） |
+| 上位机 / 文档 | 未开始。上位机 pytest 目前 3 项失败（`test_regmap.py` 两项、`test_firmware_equivalence.py`），是固件寄存器改动后的一致性检查，上位机阶段同步修改 |
 
 PCB 改版要点：J3~J10（3P）放在原 5P 中心，rot 0（1 脚在左）；整板删线重布；电源加宽后用 DRC 结果把冲突段改回 10 mil（`py/drc_conflict_ids.py` + `rev2/08`）；丝印标题改 V2.0，底边加端子定义。XH 3P 封装孔 0.9 mm 已对照 JST XH 手册（φ0.9 +0.1/0）。注意：PCB DRC 结果里铺铜类错误在铺铜重建前是假错误，先 `pcb_pour_rebuild.js` 再判断。
 
@@ -40,7 +41,9 @@ PCB 改版要点：J3~J10（3P）放在原 5P 中心，rot 0（1 脚在左）；
 
 DS18B20 手册核实结果（ADI 官方 DS18B20.pdf）：VDD 3.0~5.5 V（外部供电）；误差 ±0.5 °C（−10~+85 °C）、±1 °C（−30~+100 °C）、±2 °C（−55~+125 °C）；tCONV 93.75/187.5/375/750 ms（9~12 位）；上电温度寄存器 = +85 °C（0550h）；外部供电时 Convert T 后读时隙返回 0 = 转换中、1 = 完成；暂存器 9 字节，第 9 字节为 CRC，多项式 X⁸+X⁵+X⁴+1；时序 tRSTL ≥ 480 µs、tPDHIGH 15~60 µs、tPDLOW 60~240 µs、tSLOT 60~120 µs、tREC ≥ 1 µs、tLOW0 60~120 µs、tLOW1 1~15 µs、tRDV 15 µs；IDD 1~1.5 mA（转换中），待机 750~1000 nA。
 
-**下一步：用户确认 PCB 后，做固件改版（先出 Modbus 寄存器表给用户确认）。**
+固件改版要点：`onewire_hw.c`（时隙，PB12 开漏，DWT/TIM3 微秒延时）+ `onewire.c`（协议、ROM 搜索）+ `ds18b20.c` + `patrol.c`（非阻塞状态机，`patrol_poll(now)`）；绑定表 `g_bind` 与参数同存 Flash（记录版本 2），恢复默认不清绑定；85 °C 用 TH/TL 标记 0x5A/0xA5 判断探头是否复位过。单元测试命令见 `firmware/README.md`（源文件列表比 v1 多了 onewire/ds18b20/patrol/ow_sim）。`host_tests/ffi_shim.c` 已加 `shim_set_bus/reason/scan_result/scan_entry` 给上位机交叉验证用；上位机的 `test_firmware_equivalence.py` 的 SOURCES 列表不用改。
+
+**下一步：用户确认固件后，做上位机改版（regmap.py、slave_model.py、绑定页 gui.py、测试）。**
 
 ---
 

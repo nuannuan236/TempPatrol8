@@ -1,6 +1,6 @@
 /**
  * @file board.h
- * @brief 板级初始化：时钟、GPIO、I2C、看门狗
+ * @brief 板级初始化：时钟、GPIO、微秒延时、看门狗
  */
 #ifndef BOARD_H
 #define BOARD_H
@@ -9,14 +9,14 @@
 #include <stdint.h>
 #include "stm32f1xx_hal.h"
 
-extern I2C_HandleTypeDef g_i2c[2];      /* [0]=I2C1(PB6/PB7) [1]=I2C2(PB10/PB11) */
 extern bool g_clock_from_hse;           /* true: HSE 8MHz×9=72MHz；false: HSI 回退 64MHz */
 
 void board_clock_init(void);
 void board_gpio_init(void);
-void board_i2c_init(void);
-/** I2C 总线卡死恢复：SCL 打 9 个时钟 + STOP，再重新初始化外设 */
-void board_i2c_recover(int bus);
+/** 微秒延时初始化：DWT 周期计数器，自检失败时改用 TIM3（须在时钟配置之后调用） */
+void board_delay_init(void);
+void board_delay_us(uint32_t us);
+bool board_delay_uses_dwt(void);
 void board_iwdg_init(void);
 void board_iwdg_refresh(void);
 

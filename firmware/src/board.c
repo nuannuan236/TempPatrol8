@@ -1,7 +1,6 @@
 #include "board.h"
 #include "config.h"
 
-I2C_HandleTypeDef g_i2c[2];
 bool g_clock_from_hse;
 static IWDG_HandleTypeDef s_iwdg;
 
@@ -11,11 +10,6 @@ static const pin_t s_alarm_led[CH_NUM] = {
     {GPIOA, GPIO_PIN_0}, {GPIOA, GPIO_PIN_1}, {GPIOA, GPIO_PIN_4}, {GPIOA, GPIO_PIN_5},
     {GPIOA, GPIO_PIN_6}, {GPIOA, GPIO_PIN_7}, {GPIOB, GPIO_PIN_0}, {GPIOB, GPIO_PIN_1},
 };
-
-/* I2C 引脚：I2C1 = PB6(SCL)/PB7(SDA)，I2C2 = PB10(SCL)/PB11(SDA) */
-static const uint16_t s_scl[2] = {GPIO_PIN_6, GPIO_PIN_10};
-static const uint16_t s_sda[2] = {GPIO_PIN_7, GPIO_PIN_11};
-static I2C_TypeDef *const s_i2c_inst[2] = {I2C1, I2C2};
 
 void board_clock_init(void)
 {
@@ -91,78 +85,48 @@ void board_gpio_init(void)
     HAL_GPIO_Init(KEY_PORT, &g);
 }
 
-static void delay_us(uint32_t us)
-{
-    uint32_t n = us * (SystemCoreClock / 4000000u) + 1u;
-    while (n--) { __NOP(); }
-}
+/* ---------------- 微秒延时（1-Wire 时序用） ----------------
+ * 首选 Cortex-M3 的 DWT 周期计数器（72 MHz 下分辨率约 14 ns）。
+ * 部分兼容芯片的 DWT 可能不计数：初始化时自检，不计数则改用 TIM3 以 1 MHz 自由计数。 */
+static bool     s_use_dwt;
+static uint32_t s_cyc_per_us;
 
-static void i2c_pins_af(int bus)
+void board_delay_init(void)
 {
-    GPIO_InitTypeDef g = {0};
-    g.Pin = s_scl[bus] | s_sda[bus];
-    g.Mode = GPIO_MODE_AF_OD;
-    g.Pull = GPIO_NOPULL;
-    g.Speed = GPIO_SPEED_FREQ_HIGH;
-    HAL_GPIO_Init(GPIOB, &g);
-}
+    s_cyc_per_us = SystemCoreClock / 1000000u;
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    uint32_t c0 = DWT->CYCCNT;
+    for (volatile int i = 0; i < 100; i++) {}
+    s_use_dwt = (DWT->CYCCNT - c0) > 100u;
 
-static void i2c_periph_init(int bus)
-{
-    I2C_HandleTypeDef *h = &g_i2c[bus];
-    h->Instance = s_i2c_inst[bus];
-    h->Init.ClockSpeed = I2C_SPEED_HZ;
-    h->Init.DutyCycle = I2C_DUTYCYCLE_2;
-    h->Init.OwnAddress1 = 0;
-    h->Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
-    h->Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
-    h->Init.OwnAddress2 = 0;
-    h->Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
-    h->Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
-    HAL_I2C_Init(h);
-}
-
-void board_i2c_recover(int bus)
-{
-    HAL_I2C_DeInit(&g_i2c[bus]);
-
-    /* 用 GPIO 开漏模拟：若有从机拉住 SDA，打 9 个 SCL 时钟让它释放，再发 STOP */
-    GPIO_InitTypeDef g = {0};
-    g.Pin = s_scl[bus] | s_sda[bus];
-    g.Mode = GPIO_MODE_OUTPUT_OD;
-    g.Pull = GPIO_NOPULL;
-    g.Speed = GPIO_SPEED_FREQ_HIGH;
-    HAL_GPIO_WritePin(GPIOB, s_scl[bus] | s_sda[bus], GPIO_PIN_SET);
-    HAL_GPIO_Init(GPIOB, &g);
-    delay_us(10);
-    for (int i = 0; i < 9; i++) {
-        HAL_GPIO_WritePin(GPIOB, s_scl[bus], GPIO_PIN_RESET);
-        delay_us(5);
-        HAL_GPIO_WritePin(GPIOB, s_scl[bus], GPIO_PIN_SET);
-        delay_us(5);
+    if (!s_use_dwt) {
+        __HAL_RCC_TIM3_CLK_ENABLE();
+        uint32_t pclk1 = HAL_RCC_GetPCLK1Freq();
+        uint32_t timclk = ((RCC->CFGR & RCC_CFGR_PPRE1) == RCC_CFGR_PPRE1_DIV1) ? pclk1 : pclk1 * 2u;
+        TIM3->CR1 = 0;
+        TIM3->PSC = (uint16_t)(timclk / 1000000u - 1u);
+        TIM3->ARR = 0xFFFF;
+        TIM3->EGR = TIM_EGR_UG;
+        TIM3->CR1 = TIM_CR1_CEN;
     }
-    HAL_GPIO_WritePin(GPIOB, s_sda[bus], GPIO_PIN_RESET);
-    delay_us(5);
-    HAL_GPIO_WritePin(GPIOB, s_scl[bus], GPIO_PIN_SET);
-    delay_us(5);
-    HAL_GPIO_WritePin(GPIOB, s_sda[bus], GPIO_PIN_SET);
-    delay_us(5);
-
-    /* 外设软复位，清除 STM32F1 I2C 的 BUSY 标志卡死问题 */
-    s_i2c_inst[bus]->CR1 |= I2C_CR1_SWRST;
-    s_i2c_inst[bus]->CR1 &= ~I2C_CR1_SWRST;
-
-    i2c_pins_af(bus);
-    i2c_periph_init(bus);
 }
 
-void board_i2c_init(void)
+bool board_delay_uses_dwt(void)
 {
-    __HAL_RCC_I2C1_CLK_ENABLE();
-    __HAL_RCC_I2C2_CLK_ENABLE();
-    for (int bus = 0; bus < 2; bus++) {
-        g_i2c[bus].Instance = s_i2c_inst[bus];
-        board_i2c_recover(bus);     /* 上电先做一次总线恢复，再初始化 */
+    return s_use_dwt;
+}
+
+void board_delay_us(uint32_t us)
+{
+    if (s_use_dwt) {
+        uint32_t c0 = DWT->CYCCNT, n = us * s_cyc_per_us;
+        while ((DWT->CYCCNT - c0) < n) {}
+    } else {
+        uint16_t t0 = (uint16_t)TIM3->CNT;
+        uint16_t n = (uint16_t)(us + 1u);         /* 1 µs 分辨率，多等 1 个计数保证不短于要求 */
+        while ((uint16_t)((uint16_t)TIM3->CNT - t0) < n) {}
     }
 }
 
