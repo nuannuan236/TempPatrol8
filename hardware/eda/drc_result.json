@@ -1,0 +1,18 @@
+[
+ {
+  "type": "warn",
+  "rule": "ATTRMATCHCODE",
+  "primitives": [
+   {
+    "primitiveId": "e7b6e2be0e360cf8",
+    "sheet": "f224cef69c915372",
+    "name": "H1($2I13)"
+   },
+   {
+    "primitiveId": "a4aeee6f037943f6",
+    "sheet": "f224cef69c915372",
+    "name": "H2($2I14)"
+   }
+  ]
+ }
+]
