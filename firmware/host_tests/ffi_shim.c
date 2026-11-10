@@ -1,0 +1,45 @@
+/**
+ * 供上位机 pytest 交叉验证用的导出接口：把固件的 Modbus 协议层编译成 DLL，
+ * 与 Python 模拟器（host/tempmon/slave_model.py）逐帧比对应答，确保两者行为一致。
+ */
+#include <string.h>
+#include "app.h"
+#include "params.h"
+#include "regmap.h"
+#include "modbus_slave.h"
+
+#ifdef _WIN32
+#define EXPORT __declspec(dllexport)
+#else
+#define EXPORT
+#endif
+
+app_state_t g_app;
+
+EXPORT void shim_reset(void)
+{
+    params_set_defaults(&g_params);
+    memset(&g_app, 0, sizeof(g_app));
+    g_regmap_events = 0;
+}
+
+EXPORT void shim_set_channel(int ch, int16_t temp, uint16_t status)
+{
+    g_app.temp[ch] = temp;
+    g_app.status[ch] = status;
+}
+
+EXPORT void shim_set_scan(uint16_t n) { g_app.scan_count = n; }
+
+EXPORT size_t shim_process(const uint8_t *req, size_t len, uint8_t addr, uint8_t *resp)
+{
+    return mb_slave_process(req, len, addr, resp);
+}
+
+/* 读出全部保持寄存器 0~28，用于比对参数状态 */
+EXPORT void shim_holding(uint16_t *out)
+{
+    regmap_read_holding(0, HR_COUNT, out);
+}
+
+EXPORT uint32_t shim_events(void) { return g_regmap_events; }
