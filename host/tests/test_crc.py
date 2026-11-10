@@ -46,3 +46,11 @@ def test_low_byte_first():
 
 def test_too_short():
     assert not check_crc(b"\x01\x02")
+
+
+def test_crc8_maxim():
+    """1-Wire CRC8：Maxim AN27 的 ROM 示例、DS18B20 上电暂存器（与固件单元测试相同的向量）。"""
+    from tempmon.crc import crc8_maxim
+    assert crc8_maxim(bytes.fromhex("021CB801000000")) == 0xA2
+    assert crc8_maxim(bytes.fromhex("50054B467FFF0C10")) == 0x1C
+    assert crc8_maxim(b"") == 0

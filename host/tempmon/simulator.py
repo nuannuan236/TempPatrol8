@@ -6,8 +6,10 @@
   串口：      配合虚拟串口对（如 com0com）或 USB-485 转换器，与真实下位机的接线方式完全相同。
 
 示例（PowerShell）：
-  python -m tempmon.simulator                       # TCP 127.0.0.1:5020，从机地址 1
-  python -m tempmon.simulator --fault 6             # 模拟 CH6 传感器掉线
+  python -m tempmon.simulator                       # TCP 127.0.0.1:5020，从机地址 1，8 个探头已绑定到工位 1~8
+  python -m tempmon.simulator --fault 6             # 拔掉工位 6 的探头
+  python -m tempmon.simulator --unbound --extra 2   # 未绑定、总线上 10 个探头：演示绑定页
+  python -m tempmon.simulator --unbound --plug-demo # 探头一开始都没插，每 8 s 插上一个：演示"逐个插入"向导
   python -m tempmon.simulator --serial COM5 --baud 9600
 """
 
@@ -20,7 +22,7 @@ import threading
 import time
 
 from . import regmap as rm
-from .slave_model import SlaveModel, request_length
+from .slave_model import SlaveModel, default_probes, request_length
 
 IDLE_GAP_S = 0.02           # TCP 流在 20 ms 内无新数据时，把已收字节当作一帧处理
 
@@ -128,13 +130,29 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--serial", metavar="COMx", help="改用串口，例如 COM5")
     ap.add_argument("--baud", type=int, default=9600, choices=rm.BAUD_RATES, help="串口波特率")
     ap.add_argument("--addr", type=int, default=1, help="从机地址（默认 1）")
-    ap.add_argument("--fault", type=int, action="append", default=[], metavar="CH", help="模拟某路传感器掉线（1~8，可重复）")
+    ap.add_argument("--fault", type=int, action="append", default=[], metavar="CH", help="拔掉工位 CH 的探头（1~8，可重复）")
+    ap.add_argument("--unbound", action="store_true", help="启动时所有工位都未绑定（演示绑定页）")
+    ap.add_argument("--extra", type=int, default=0, metavar="N", help="总线上另有 N 个备用探头（默认 0）")
+    ap.add_argument("--short", action="store_true", help="模拟总线短路")
+    ap.add_argument("--plug-demo", action="store_true", help="探头一开始都没插，每 8 s 插上一个（演示逐个插入向导）")
     ap.add_argument("--verbose", action="store_true", help="打印每一帧收发内容")
     args = ap.parse_args(argv)
 
-    model = SlaveModel(slave_addr=args.addr)
+    model = SlaveModel(slave_addr=args.addr, probes=default_probes(8 + max(0, args.extra)), bind_all=not args.unbound)
     for ch in args.fault:
-        model.channels[ch - 1].unplugged = True
+        model.probes[ch - 1].present = False
+    model.bus_short = args.short
+    if args.plug_demo:
+        for p in model.probes:
+            p.present = False
+
+        def plug():
+            for p in model.probes:
+                time.sleep(8)
+                with model.lock:
+                    p.present = True
+                print(f"[{time.strftime('%H:%M:%S')}] 插上探头 {p.rom.hex(' ').upper()}")
+        threading.Thread(target=plug, name="plug", daemon=True).start()
     sim = Simulator(model, verbose=args.verbose)
     sim.start_patrol()
     if args.serial:
@@ -144,13 +162,16 @@ def main(argv: list[str] | None = None) -> None:
         port = sim.start_tcp(args.host, args.port)
         where = f"TCP {args.host}:{port}（RTU 帧格式）"
     print(f"模拟器已启动：{where}，从机地址 {args.addr}。按 Ctrl+C 退出。")
-    print("场景：CH3 在 50~70 °C 摆动（演示超上限与回差），CH5 在 -2~4 °C 摆动（演示超下限）"
-          + (f"，CH{','.join(map(str, args.fault))} 掉线" if args.fault else ""))
+    print(f"总线上 {len(model.probes)} 个探头；" + ("全部未绑定" if args.unbound else "探头 1~8 已绑定到工位 1~8")
+          + "。第 3 个探头在 50~70 °C 摆动（超上限与回差），第 5 个在 -2~4 °C 摆动（超下限）"
+          + (f"，工位 {','.join(map(str, args.fault))} 的探头已拔掉" if args.fault else "")
+          + ("，总线短路" if args.short else "") + ("，逐个插入演示" if args.plug_demo else ""))
     try:
         while True:
             time.sleep(5)
             with model.lock:
                 temps = " ".join("----" if t == -32768 else f"{t / 100:5.1f}" for t in model.temp)
+                temps += f"  总线 {rm.BUS_TEXT[model.bus_status]}"
             print(f"[{time.strftime('%H:%M:%S')}] {temps}")
     except KeyboardInterrupt:
         sim.stop()

@@ -108,4 +108,26 @@ class ModbusLink:
         self.write_register(rm.HR_MUTE, 1 if mute else 0)
 
     def restore_defaults(self) -> None:
+        """恢复默认参数并重启下位机（工位绑定保留）。"""
         self.write_register(rm.HR_COMMAND, rm.CMD_RESTORE_DEFAULTS)
+
+    # ---------------------------------------------------------------- 探头绑定
+    def read_bindings(self) -> list[bytes | None]:
+        regs = self.read_holdings(rm.HR_BIND_BASE, rm.CH_NUM * rm.ROM_REGS)
+        return rm.bindings_from_registers(regs)
+
+    def write_bindings(self, table: list[bytes | None]) -> None:
+        """整表一次写入（功能码 16，32 个寄存器），下位机整体校验后原子生效，可同时完成"换工位"。"""
+        if len(table) != rm.CH_NUM:
+            raise LinkError(f"绑定表应有 {rm.CH_NUM} 项")
+        errs = rm.bindings_validate(table)
+        if errs:
+            raise LinkError("绑定不合法：" + "；".join(errs))
+        self.write_registers(rm.HR_BIND_BASE, rm.bindings_to_registers(table))
+
+    def scan_bus(self) -> None:
+        """请求下位机在下一个巡检周期开始时扫描总线；完成后输入寄存器 29（扫描序号）加 1。"""
+        self.write_register(rm.HR_COMMAND, rm.CMD_SCAN_BUS)
+
+    def clear_bindings(self) -> None:
+        self.write_register(rm.HR_COMMAND, rm.CMD_CLEAR_BIND)

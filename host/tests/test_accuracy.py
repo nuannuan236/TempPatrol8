@@ -39,6 +39,13 @@ def test_analyze_against_ice_point(log):
 
 
 def test_cli(log, capsys):
-    main([str(log), "--ref", "0", "--last", "60"])
+    main([str(log), "--ref", "0", "--last", "60", "--limit", "0.3"])
     out = capsys.readouterr().out
     assert "共 61 条记录" in out and "不合格" in out and "通道间一致性" in out
+
+
+def test_cli_default_limit_is_ds18b20_spec(log, capsys):
+    """默认允差 ±0.5 °C（DS18B20 手册 -10~85 °C）：CH3 偏 0.31 °C 判为合格。"""
+    main([str(log), "--ref", "0", "--last", "60"])
+    out = capsys.readouterr().out
+    assert "允差 ±0.50 °C" in out and "不合格" not in out

@@ -24,6 +24,16 @@ EXPORT void shim_reset(void)
     g_regmap_events = 0;
 }
 
+/* 模拟"恢复默认并重启"：参数恢复默认、消音清除、事件清零，绑定表保留（与 main.c 一致） */
+EXPORT void shim_restore(void)
+{
+    params_set_defaults(&g_params);
+    g_app.buzzer_muted = false;
+    g_regmap_events = 0;
+}
+
+EXPORT void shim_clear_events(void) { g_regmap_events = 0; }
+
 EXPORT void shim_set_channel(int ch, int16_t temp, uint16_t status)
 {
     g_app.temp[ch] = temp;

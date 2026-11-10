@@ -1,6 +1,7 @@
 """8 工位温度巡检系统 - 上位机（PySide6）
 
-功能：8 路实时温度与曲线、报警状态、修改上下限/使能/回差等参数、消音、恢复默认、导出 CSV。
+功能：8 路实时温度与曲线、报警与传感器故障状态（含故障原因）、修改上下限/使能/回差等参数、消音、
+恢复默认、导出 CSV；"探头绑定"页：扫描 1-Wire 总线、按 ROM 码把 DS18B20 绑定到工位、手捂辨认、逐个插入向导。
 通信在独立线程中进行（pymodbus），界面不会因串口等待而卡顿。
 
 运行（PowerShell）：
@@ -23,10 +24,11 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QGroupBox,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
-    QRadioButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QRadioButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from . import regmap as rm
+from .binding_page import BindingPage
 from .link import LinkConfig, LinkError, ModbusLink
 
 POLL_MS = 1000
@@ -40,6 +42,7 @@ STATE_STYLE = {
     "超下限": ("#ffffff", "#1565c0"),
     "传感器故障": ("#ffffff", "#ef6c00"),
     "未使能": ("#757575", "#eeeeee"),
+    "未绑定": ("#757575", "#f3f0ff"),
     "无数据": ("#757575", "#fafafa"),
 }
 
@@ -49,6 +52,7 @@ class Worker(QObject):
     connected = Signal(bool, str)
     snapshot = Signal(object)
     params = Signal(object, bool)
+    bindings = Signal(object)
     failed = Signal(str)
     done = Signal(str)
 
@@ -67,6 +71,7 @@ class Worker(QObject):
             self.snapshot.emit(snap)
             p, mute = self.link.read_params()
             self.params.emit(p, mute)
+            self.bindings.emit(self.link.read_bindings())
         except LinkError as e:
             self.close()
             self.connected.emit(False, str(e))
@@ -121,12 +126,52 @@ class Worker(QObject):
             self.failed.emit(str(e))
 
     @Slot()
+    def load_bindings(self):
+        if not self.link:
+            return
+        try:
+            self.bindings.emit(self.link.read_bindings())
+        except LinkError as e:
+            self.failed.emit(str(e))
+
+    @Slot(object)
+    def save_bindings(self, table):
+        if not self.link:
+            return
+        try:
+            self.link.write_bindings(table)
+            self.done.emit("绑定已写入下位机（约 1 s 后自动保存到 Flash）")
+        except LinkError as e:
+            self.failed.emit(str(e))
+        self.load_bindings()                        # 无论成败都以下位机为准刷新
+
+    @Slot()
+    def scan_bus(self):
+        if not self.link:
+            return
+        try:
+            self.link.scan_bus()
+        except LinkError as e:
+            self.failed.emit(str(e))
+
+    @Slot()
+    def clear_bindings(self):
+        if not self.link:
+            return
+        try:
+            self.link.clear_bindings()
+            self.done.emit("已清除全部绑定")
+        except LinkError as e:
+            self.failed.emit(str(e))
+        self.load_bindings()
+
+    @Slot()
     def restore(self):
         if not self.link:
             return
         try:
             self.link.restore_defaults()
-            self.done.emit("已发送恢复默认命令，下位机将重启；请稍后点击“读取参数”")
+            self.done.emit("已发送恢复默认命令，下位机将重启（工位绑定保留）；请稍后点击“读取参数”")
         except LinkError as e:
             self.failed.emit(str(e))
 
@@ -160,6 +205,11 @@ class ChannelCard(QFrame):
         self.limits = QLabel("上限 -- / 下限 --")
         self.limits.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.limits)
+        self.detail = QLabel("")
+        self.detail.setAlignment(Qt.AlignCenter)
+        self.detail.setStyleSheet("font-size:11px;")
+        lay.addWidget(self.detail)
+        self.rom: bytes | None = None
         self.set_state("无数据")
 
     def set_state(self, text: str):
@@ -167,13 +217,17 @@ class ChannelCard(QFrame):
         self.setStyleSheet(f"ChannelCard{{background:{bg};border-radius:6px;}} QLabel{{color:{fg};}}")
         self.state.setText(text)
 
-    def update(self, temp: float | None, status: rm.ChannelStatus | None):
+    def update(self, temp: float | None, status: rm.ChannelStatus | None, reason: str = ""):
         if status is None:
             self.temp.setText("--.-- °C")
             self.set_state("无数据")
+            self.detail.setText("")
             return
         self.temp.setText("----- °C" if temp is None else f"{temp:6.2f} °C")
         self.set_state(status.text)
+        rom = "探头 " + rm.rom_text(self.rom)[3:] if self.rom else "未绑定探头"
+        # 读取结果不正常时（含尚未达到 3 次的偶发失败）在卡片上直接显示原因
+        self.detail.setText(rom if reason in ("", "正常", "未绑定") else f"{rom}｜{reason}")
 
     def set_limits(self, high: int, low: int):
         self.limits.setText(f"上限 {high / 100:.2f} / 下限 {low / 100:.2f}")
@@ -188,10 +242,11 @@ class MainWindow(QMainWindow):
     req_save = Signal(object)
     req_mute = Signal(bool)
     req_restore = Signal()
+    req_load_bind = Signal()
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("8 工位温度巡检系统 - 上位机")
+        self.setWindowTitle("8 工位温度巡检系统（DS18B20）- 上位机")
         self.resize(1360, 860)
         self.history: deque = deque(maxlen=HISTORY_MAX)
         self.prev_status: list[rm.ChannelStatus | None] = [None] * rm.CH_NUM
@@ -200,6 +255,7 @@ class MainWindow(QMainWindow):
         self.is_connected = False
         self.poll_pending = False
         self.comm_errors = 0
+        self.prev_bus: int | None = None
 
         self._build_ui()
         self._build_worker()
@@ -230,7 +286,11 @@ class MainWindow(QMainWindow):
         rv.addWidget(self._build_log())
         split.addWidget(right)
         split.setSizes([820, 520])
-        v.addWidget(split, 1)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(split, "曲线与参数")
+        self.binding = BindingPage()
+        self.tabs.addTab(self.binding, "探头绑定")
+        v.addWidget(self.tabs, 1)
         self.statusBar().showMessage("未连接")
 
     def _build_conn(self) -> QGroupBox:
@@ -424,6 +484,12 @@ class MainWindow(QMainWindow):
         self.req_save.connect(self.worker.save_params)
         self.req_mute.connect(self.worker.set_mute)
         self.req_restore.connect(self.worker.restore)
+        self.req_load_bind.connect(self.worker.load_bindings)
+        self.binding.req_scan.connect(self.worker.scan_bus)
+        self.binding.req_save.connect(self.worker.save_bindings)
+        self.binding.req_clear.connect(self.worker.clear_bindings)
+        self.binding.message.connect(lambda m, err: self._event(m, error=err))
+        self.worker.bindings.connect(self._on_bindings)
         self.worker.connected.connect(self._on_connected)
         self.worker.snapshot.connect(self._on_snapshot)
         self.worker.params.connect(self._on_params)
@@ -479,6 +545,7 @@ class MainWindow(QMainWindow):
         self.lb_conn.setText("● 已连接" if ok else "● 未连接")
         self.lb_conn.setStyleSheet(f"color:{'#2e7d32' if ok else '#9e9e9e'};font-weight:bold;")
         self._set_param_enabled(ok)
+        self.binding.set_enabled(ok)
         self.statusBar().showMessage(msg)
         self._event(msg, error=not ok and msg != "已断开")
         if not ok:
@@ -513,13 +580,20 @@ class MainWindow(QMainWindow):
         now = datetime.now()
         self.history.append((now, snap.temps, [s.text for s in snap.status]))
         ms = QDateTime.currentMSecsSinceEpoch()
+        self.binding.on_snapshot(snap)
+        if self.prev_bus is not None and snap.bus_status != self.prev_bus:
+            if snap.bus_status == rm.BUS_OK:
+                self._event("1-Wire 总线恢复正常")
+            else:
+                self._event(f"1-Wire 总线{rm.BUS_TEXT.get(snap.bus_status, '')}", error=True)
+        self.prev_bus = snap.bus_status
         for i in range(rm.CH_NUM):
-            self.cards[i].update(snap.temps[i], snap.status[i])
+            self.cards[i].update(snap.temps[i], snap.status[i], snap.reason_text(i))
             if snap.temps[i] is not None:
                 self.series[i].append(ms, snap.temps[i])
             if self.series[i].count() > CHART_KEEP_S + 60:
                 self.series[i].removePoints(0, self.series[i].count() - CHART_KEEP_S)
-            self._log_transition(i, snap.status[i], snap.temps[i])
+            self._log_transition(i, snap.status[i], snap.temps[i], snap.reason_text(i))
         self._rescale_chart()
         alarms = [f"CH{i + 1}" for i in range(rm.CH_NUM) if snap.alarm_map & (1 << i)]
         faults = [f"CH{i + 1}" for i in range(rm.CH_NUM) if snap.fault_map & (1 << i)]
@@ -528,9 +602,11 @@ class MainWindow(QMainWindow):
             msg += "  报警：" + "、".join(alarms)
         if faults:
             msg += "  故障：" + "、".join(faults)
+        if snap.bus_status != rm.BUS_OK:
+            msg += f"  总线{rm.BUS_TEXT.get(snap.bus_status, '')}"
         self.statusBar().showMessage(msg)
 
-    def _log_transition(self, i: int, st: rm.ChannelStatus, temp: float | None):
+    def _log_transition(self, i: int, st: rm.ChannelStatus, temp: float | None, reason: str = ""):
         prev = self.prev_status[i]
         self.prev_status[i] = st
         if prev is None or prev.text == st.text:
@@ -538,7 +614,9 @@ class MainWindow(QMainWindow):
         t = "" if temp is None else f"（{temp:.2f} °C）"
         if st.text == "正常":
             self._event(f"CH{i + 1} 恢复正常{t}")
-        elif st.text != "未使能":
+        elif st.text == "传感器故障":
+            self._event(f"CH{i + 1} 传感器故障：{reason}", error=True)
+        elif st.text not in ("未使能", "未绑定"):
             self._event(f"CH{i + 1} {st.text}{t}", error=True)
 
     def _rescale_chart(self):
@@ -575,6 +653,12 @@ class MainWindow(QMainWindow):
             return
         n = export_csv(path, list(self.history))
         self._event(f"已导出 {n} 条记录到 {path}")
+
+    @Slot(object)
+    def _on_bindings(self, table):
+        self.binding.set_bindings(table)
+        for i, c in enumerate(self.cards):
+            c.rom = table[i]
 
     # ------------------------------------------------------------------ 参数
     def _set_param_enabled(self, on: bool):
@@ -625,7 +709,7 @@ class MainWindow(QMainWindow):
         self.req_save.emit(p)
 
     def _restore(self):
-        r = QMessageBox.question(self, "恢复默认", "确定把下位机所有参数恢复为默认值并重启吗？")
+        r = QMessageBox.question(self, "恢复默认", "确定把下位机所有参数恢复为默认值并重启吗？（工位绑定保留）")
         if r == QMessageBox.Yes:
             self.req_restore.emit()
 
@@ -655,6 +739,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--addr", type=int, default=1)
     ap.add_argument("--screenshot", metavar="PNG", help="（调试用）运行若干秒后截图保存并退出")
     ap.add_argument("--seconds", type=float, default=8.0, help="配合 --screenshot 的等待时间")
+    ap.add_argument("--tab", choices=["main", "binding"], default="main", help="（调试用）启动后显示的页")
     args = ap.parse_args(argv)
 
     app = QApplication(sys.argv[:1])
@@ -670,6 +755,8 @@ def main(argv: list[str] | None = None) -> int:
         w.cb_port.setCurrentText(args.serial)
         w.cb_baud.setCurrentText(str(args.baud))
         QTimer.singleShot(200, w._toggle_connect)
+    if args.tab == "binding":
+        w.tabs.setCurrentWidget(w.binding)
     w.show()
     if args.screenshot:
         def shot():

@@ -14,7 +14,7 @@ from tempmon.simulator import Simulator
 @pytest.fixture
 def env():
     model = SlaveModel(slave_addr=3)
-    model.channels[5].unplugged = True
+    model.probes[5].present = False
     sim = Simulator(model, period_s=0.05)
     sim.start_patrol()
     port = sim.start_tcp("127.0.0.1", 0)       # 0 = 由系统分配空闲端口
@@ -29,7 +29,7 @@ def env():
 def test_read_snapshot(env):
     model, link, _ = env
     s = link.read_snapshot()
-    assert s.fw_text == "v1.0"
+    assert s.fw_text == "v2.0" and s.bus_status == rm.BUS_OK and s.reasons[5] == rm.RSN_NO_RESPONSE
     assert s.temps[5] is None and s.status[5].fault and s.fault_map == 1 << 5
     assert all(t is not None for i, t in enumerate(s.temps) if i != 5)
     c1 = s.scan_count
@@ -78,6 +78,32 @@ def test_mute_and_restore(env):
     link.restore_defaults()
     time.sleep(0.2)                                         # 模拟器在下一轮巡检时执行恢复
     assert model.params == rm.Params()
+    assert model.bindings[0] == model.probes[0].rom        # 绑定保留（从机地址已恢复为 1，不能再用地址 3 读）
+
+
+def test_bindings_over_link(env):
+    model, link, _ = env
+    table = link.read_bindings()
+    assert table == [p.rom for p in model.probes[:8]]
+    table[0], table[1] = table[1], None                    # 工位 1 改绑探头 2，工位 2 解绑
+    link.write_bindings(table)
+    assert link.read_bindings() == table and model.bindings == table
+    with pytest.raises(LinkError, match="绑定不合法"):
+        link.write_bindings([table[0], table[0]] + [None] * 6)   # 本地校验：重复
+    with pytest.raises(LinkError) as ei:                   # 绕过本地校验：下位机返回异常 03
+        link.write_registers(rm.HR_BIND_BASE + 4, rm.rom_to_regs(table[0]))
+    assert ei.value.exception_code == 3
+
+
+def test_scan_over_link(env):
+    model, link, _ = env
+    seq = link.read_snapshot().scan_seq
+    link.scan_bus()
+    time.sleep(0.3)
+    s = link.read_snapshot()
+    assert s.scan_seq != seq and s.scan_found == 7          # 探头 6 已拔掉
+    link.clear_bindings()
+    assert link.read_bindings() == [None] * 8
 
 
 def test_wrong_slave_address_times_out(env):

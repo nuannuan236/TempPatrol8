@@ -8,7 +8,7 @@
   # 没有参考温度计：只看 8 路之间的一致性（同温环境）
   python -m tempmon.accuracy log.csv --last 300
 
-判定：|平均值 − 参考| + 参考不确定度 ≤ 允差（默认 0.3 °C），且最大单点误差也给出供参考。
+判定：|平均值 − 参考| + 参考不确定度 ≤ 允差（默认 0.5 °C，即 DS18B20 手册 -10~85 °C 的误差限），且最大单点误差也给出供参考。
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ def select(rows, start: datetime | None = None, end: datetime | None = None, las
     return [row for row in rows if (start is None or row[0] >= start) and (end is None or row[0] <= end)]
 
 
-def analyze(rows, ref: float | None = None, ref_unc: float = 0.0, limit: float = 0.3,
+def analyze(rows, ref: float | None = None, ref_unc: float = 0.0, limit: float = 0.5,
             channels: list[int] | None = None) -> list[ChannelStats]:
     out = []
     for ch in channels or range(1, CH_NUM + 1):
@@ -103,7 +103,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("csv", help="上位机导出的 CSV 文件")
     ap.add_argument("--ref", type=float, help="参考温度 °C（冰水混合物填 0）")
     ap.add_argument("--ref-unc", type=float, default=0.0, help="参考温度的不确定度 °C，例如参考温度计 ±0.1 填 0.1")
-    ap.add_argument("--limit", type=float, default=0.3, help="允差 °C（默认 0.3）")
+    ap.add_argument("--limit", type=float, default=0.5, help="允差 °C（默认 0.5，DS18B20 手册 -10~85 °C）")
     ap.add_argument("--start", help="起始时间 \"YYYY-MM-DD HH:MM:SS\"")
     ap.add_argument("--end", help="结束时间 \"YYYY-MM-DD HH:MM:SS\"")
     ap.add_argument("--last", type=float, help="只取最后 N 秒")

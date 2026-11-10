@@ -25,3 +25,16 @@ def check_crc(frame: bytes) -> bool:
         return False
     c = crc16(frame[:-2])
     return frame[-2] == (c & 0xFF) and frame[-1] == (c >> 8)
+
+
+def crc8_maxim(data: bytes) -> int:
+    """1-Wire CRC8（Maxim/Dallas，X^8+X^5+X^4+1，反射形式 0x8C，初值 0）。与固件 mb_crc.c 的 ow_crc8 相同。"""
+    crc = 0
+    for b in data:
+        for _ in range(8):
+            mix = (crc ^ b) & 1
+            crc >>= 1
+            if mix:
+                crc ^= 0x8C
+            b >>= 1
+    return crc
