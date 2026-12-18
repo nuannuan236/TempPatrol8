@@ -11,6 +11,10 @@
 - **不要替用户下单打板。**
 - 汇报要如实：哪些在实物上没验证过，要说清楚。
 
+## 结项（2026-12-18）
+
+课程设计已结题。仓库已公开到 GitHub：`nuannuan236/TempPatrol8`。推送前重写过 git 历史（作者邮箱改为 GitHub noreply，去掉了 EDA 账号名和本机路径），所以**下文提到的 commit 号都已失效**，以 `git log` 为准；标签 `v1-tmp117` 仍有效。本机的 `host/.venv`、`firmware/.pio`、`easyeda-api-skill/` 已删除，重新开发前按 README 重建。
+
 ## 当前状态（2026-11-10）
 
 TMP117 版五个阶段已全部完成并提交，已打标签 **`v1-tmp117`**（commit 5b40e5c）。

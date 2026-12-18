@@ -1,49 +1,58 @@
-# 基于 Modbus RTU 的 8 工位温度巡检与控制系统
+# TempPatrol8 · 基于 Modbus RTU 的 8 工位温度巡检与控制系统
 
-课程设计。STM32F103C8T6 下位机：8 个 DS18B20 防水探头并联在一条 1-Wire 总线上，按 ROM 码绑定到工位，带回差的上下限报警，传感器故障单独报警，Modbus RTU 从机，参数与绑定掉电保存。PySide6 上位机：实时显示、曲线、参数设置、探头绑定（手捂辨认、逐个插入向导）、CSV 导出，并附带 Modbus 从机模拟器，没有硬件也能联调。
+课程设计项目（已结题）。从原理图、PCB、固件、上位机到文档全部开源，按阶段提交，git 历史可以看到完整的设计过程。
 
-当前为 **v2（DS18B20 版）**。v1（TMP117 版，满足 ±0.3 °C 精度）完整保存在 git 标签 `v1-tmp117`。
+- **下位机**：STM32F103C8T6（Blue Pill 核心板）+ 自制底板。8 个 DS18B20 防水探头并联在一条 1-Wire 总线上，按 ROM 码绑定到工位；每路独立上下限报警（带回差）；探头掉线、CRC 错误、总线短路作为"传感器故障"单独报警；Modbus RTU 从机（RS485）；参数和绑定表掉电保存。
+- **上位机**：PySide6 + pymodbus。实时显示、温度曲线、参数设置、探头绑定（手捂辨认、逐个插入向导）、CSV 导出。自带 Modbus 从机模拟器，**没有硬件也能跑起来**。
+
+![PCB 顶层](hardware/screenshots/pcb_top_view.png)
+
+## 系统结构
+
+```
+ DS18B20 ×8 ──┐
+ (XH2.54-3P)  ├─ 1-Wire (PB12, 4.7k 上拉) ─┐
+              ┘                             │
+                                   ┌────────┴────────┐   RS485 (SP3485)    ┌──────────────┐
+  报警 LED ×8 / 蜂鸣器 / 按键 ─────┤ STM32F103C8T6   ├──── Modbus RTU ─────┤ PC 上位机     │
+                                   │ 巡检·报警·Flash │                     │ PySide6      │
+  I2C1 扩展口 J11 (可选) ──────────┤                 │                     └──────────────┘
+                                   └─────────────────┘
+```
 
 ## 指标
 
-| 指标 | 要求 | v2 实现 |
+| 指标 | 课题要求 | 实现（v2，DS18B20 版） |
 |---|---|---|
-| 测温 | 8 工位同时巡检，−20~150 °C，精度 ≤ ±0.3 °C，周期 ≤ 1 s | 8 × DS18B20，一条 1-Wire 总线，1 s 巡检；**量程 −20~125 °C，精度以 DS18B20 手册为准（−10~85 °C ±0.5 °C），不满足 ±0.3 °C**，见 [精度限制与升级方案](docs/06_精度限制与升级方案.md) |
-| 报警 | 每路独立上下限，超限点灯并触发蜂鸣器 | 带回差，按键消音；探头掉线、CRC 错误、总线短路等作为传感器故障单独报警 |
-| 通信 | Modbus RTU，上位机远程修改参数 | RS485，功能码 03/04/06/16，参数与工位绑定存 Flash |
+| 测温 | 8 工位，−20~150 °C，±0.3 °C，周期 ≤ 1 s | 8 × DS18B20 单总线，巡检周期约 0.86 s；量程 −20~125 °C，精度按手册（−10~85 °C 为 ±0.5 °C），**达不到 ±0.3 °C**，原因和升级方案见 [docs/06](docs/06_精度限制与升级方案.md) |
+| 报警 | 每路独立上下限，声光报警 | 带回差，按键消音；传感器故障单独报警 |
+| 通信 | Modbus RTU，远程改参数 | 功能码 03/04/06/16，参数与工位绑定存 Flash |
+
+满足 ±0.3 °C 的 **v1（TMP117 版）** 完整保留在标签 [`v1-tmp117`](https://github.com/nuannuan236/TempPatrol8/tree/v1-tmp117)。
 
 ## 目录
 
-| 目录 | 内容 | 说明文档 |
-|---|---|---|
-| `hardware/` | 嘉立创EDA 工程导出文件、BOM（含 LCSC C 编号）、Gerber、原理图与 PCB 截图 | [hardware/README.md](hardware/README.md) |
-| `firmware/` | PlatformIO + STM32Cube HAL 固件、主机单元测试（含位级 1-Wire 总线模拟） | [firmware/README.md](firmware/README.md) |
-| `host/` | 上位机、从机模拟器、精度统计工具、pytest 测试 | [host/README.md](host/README.md) |
-| `docs/` | 接线说明、寄存器表、实物测试步骤、课设报告素材、采购清单、精度限制与升级方案 | 见下 |
-| `tools/eda/` | 嘉立创EDA 自动化脚本（`rev2/` 为 DS18B20 改版脚本） | [tools/eda/README.md](tools/eda/README.md) |
+| 目录 | 内容 |
+|---|---|
+| [`hardware/`](hardware/) | 嘉立创EDA 工程导出（`.epro2`，可直接导入）、BOM（含 LCSC 编号）、Gerber、原理图与 PCB 截图 |
+| [`firmware/`](firmware/) | PlatformIO + STM32Cube HAL 固件；主机单元测试（含位级 1-Wire 总线模拟） |
+| [`host/`](host/) | 上位机、从机模拟器、精度统计工具、pytest 测试 |
+| [`docs/`](docs/) | 接线、寄存器表、实物测试步骤、报告素材、采购清单、精度与升级方案 |
+| [`tools/eda/`](tools/eda/) | 通过 API 驱动嘉立创EDA 画原理图、布 PCB 的脚本 |
 
-## 文档
+## 快速开始（Windows / PowerShell）
 
-1. [接线说明](docs/01_接线说明.md)：底板接口、核心板方向、DS18B20 探头接线与绑定、线长与拓扑、RS485、ST-Link
-2. [寄存器表](docs/02_寄存器表.md)：通信参数、输入/保持寄存器、读取结果码、绑定表、异常码、报文示例
-3. [实物测试步骤](docs/03_实物测试步骤.md)：上电、下载、探头绑定与故障、通信、报警回差、掉电保存、巡检周期、1-Wire 波形、**精度验证与仿品筛选**
-4. [课设报告素材](docs/04_课设报告素材.md)：方案、电路计算、软件流程图与状态机、测试结果、误差分析、问题与改进
-5. [采购清单](docs/05_采购清单.md)：板上元件、板外物料、**探头挑选建议**
-6. [精度限制与升级方案](docs/06_精度限制与升级方案.md)：DS18B20 的精度、仿品、线材耐温；改用 TMP117 或 PT1000 的方案
-
-## 快速开始（PowerShell 7）
-
-**没有硬件，先联调**：
+**没有硬件：模拟器 + 上位机**
 
 ```powershell
 cd host
 python -m venv .venv; .\.venv\Scripts\Activate.ps1; pip install -r requirements.txt
-python -m tempmon.simulator                         # 终端 1：启动模拟器（8 个探头已绑定）
-python -m tempmon.gui --tcp 127.0.0.1:5020          # 终端 2：启动上位机
-python -m tempmon.simulator --unbound --plug-demo   # 或者：演示"逐个插入向导"
+python -m tempmon.simulator                         # 终端 1：模拟器（TCP 5020，8 个探头已绑定）
+python -m tempmon.gui --tcp 127.0.0.1:5020          # 终端 2：上位机
+python -m tempmon.simulator --unbound --plug-demo   # 也可以演示"逐个插入向导"
 ```
 
-**编译与下载固件**：
+**编译、下载固件**（需要 [PlatformIO](https://platformio.org/)）
 
 ```powershell
 cd firmware
@@ -51,27 +60,35 @@ pio run
 pio run -t upload       # ST-Link 接核心板 SWD 排针
 ```
 
-**测试**：
+**测试**
 
 ```powershell
-cd host; python -m pytest -q          # 上位机 101 项（含固件 C 代码与模拟器逐帧比对、界面端到端，需要 ziglang）
+cd host; python -m pytest -q    # 101 项，含"固件 C 代码 ↔ 模拟器"逐帧比对（需要 pip install ziglang）
 ```
 
-固件主机单元测试（210 项）见 `firmware/README.md`。
+固件的主机单元测试（210 项）命令见 [firmware/README.md](firmware/README.md)。
 
-## 当前状态
+## 文档
 
-| 阶段 | v2 状态 |
+1. [接线说明](docs/01_接线说明.md)
+2. [寄存器表](docs/02_寄存器表.md)
+3. [实物测试步骤](docs/03_实物测试步骤.md)
+4. [课设报告素材](docs/04_课设报告素材.md)
+5. [采购清单](docs/05_采购清单.md)
+6. [精度限制与升级方案](docs/06_精度限制与升级方案.md)
+
+## 原理图
+
+| | |
 |---|---|
-| 1 原理图 | 完成，ERC 0 错误 |
-| 2 PCB | 完成，DRC 0 错误，37/37 网络布通，已导出 Gerber（**未下单**） |
-| 3 固件 | 完成，`pio run` 0 警告，主机单元测试 210 项通过 |
-| 4 上位机 | 完成，pytest 101 项通过 |
-| 5 文档 | 完成 |
-| 实物验证 | **未进行**：待打板、购件后按《实物测试步骤》进行。1-Wire 实际波形、周期时间、精度都还没有实测 |
+| ![电源与主控](hardware/screenshots/sch_1_电源与主控.png) | ![温度传感器](hardware/screenshots/sch_2_温度传感器.png) |
+| ![RS485通信](hardware/screenshots/sch_3_RS485通信.png) | ![报警与人机](hardware/screenshots/sch_4_报警与人机.png) |
 
-**下单打板前请注意**：
+## 状态与说明
 
-- 核心板排母两排间距 15.24 mm 是根据照片换算的，买到核心板后请用卡尺复核；
-- 3D 视图中 XH 3P 端子的朝向尚未人工确认（在嘉立创EDA 中打开 PCB 按 3 查看）；
-- 探头线色因卖家而异，第一次接线前用万用表核对 VCC / DQ / GND。
+- 原理图 ERC 0 错误；PCB 100×100 mm 双层，DRC 0 错误；固件 `pio run` 0 警告；单元测试与上位机测试全部通过。
+- 本仓库**没有实物测试数据**。如果要自己打板，请先看 [docs/03](docs/03_实物测试步骤.md)，并注意：
+  - 核心板两排排母间距 15.24 mm 是按照片换算的，买到核心板后用卡尺复核；
+  - 市面上的 DS18B20 防水探头大多是仿品，挑选方法见 [docs/05](docs/05_采购清单.md)；
+  - 探头线色因卖家而异，接线前用万用表核对 VCC / DQ / GND。
+- `CLAUDE.md` 是开发过程中给 AI 助手的交接笔记，记录了设计决定和嘉立创EDA API 的坑，留作参考。
